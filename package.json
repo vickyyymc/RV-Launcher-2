@@ -1,0 +1,60 @@
+{
+  "name": "rv-launcher",
+  "productName": "RV Launcher",
+  "version": "1.0.0",
+  "description": "RV Launcher - launcher Minecraft Java untuk Windows, bagian dari keluarga RadeonLauncher",
+  "main": "main.js",
+  "private": true,
+  "author": "vickyyymc",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/engine.test.js",
+    "dist": "electron-builder --win --x64 --publish never"
+  },
+  "dependencies": {
+    "adm-zip": "^0.6.1"
+  },
+  "devDependencies": {
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "com.vickyyymc.rvlauncher",
+    "productName": "RV Launcher",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "src/**/*",
+      "ui/**/*",
+      "package.json"
+    ],
+    "win": {
+      "icon": "build/icon.ico",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "RVLauncher-${version}-Setup.exe"
+    },
+    "portable": {
+      "artifactName": "RVLauncher-${version}-Portable.exe"
+    }
+  }
+}

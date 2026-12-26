@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' file: data: https://mc-heads.net https://cdn.modrinth.com; font-src 'self'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RV Launcher</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="glass anim">
+<div id="bg"><div class="img" id="bgimg"></div><div class="dim" id="bgdim"></div></div>
+<div id="frame">
+  <header id="top">
+    <div class="brand"><img src="logo-rv.svg" alt="RV"><div><b>RV Launcher</b><small>Play Minecraft, Your Way</small></div></div>
+    <label class="search"><svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M15.5 15.5L21 21" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><input id="q" placeholder="Cari instance…" autocomplete="off"></label>
+    <div class="tools">
+      <button data-act="goto" data-page="akun" id="btn-akun"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4" fill="currentColor"/><path d="M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7z" fill="currentColor"/></svg><span id="who">Akun</span></button>
+      <i></i>
+      <button data-act="goto" data-page="set"><svg viewBox="0 0 24 24"><path fill="currentColor" d="M19.4 13a7.6 7.6 0 000-2l2-1.6-2-3.4-2.4 1a7.4 7.4 0 00-1.7-1L15 3.4h-4l-.4 2.6a7.4 7.4 0 00-1.7 1l-2.4-1-2 3.4 2 1.6a7.6 7.6 0 000 2l-2 1.6 2 3.4 2.4-1c.5.4 1.1.7 1.7 1l.4 2.6h4l.4-2.6c.6-.3 1.2-.6 1.7-1l2.4 1 2-3.4zM13 15.5a3.5 3.5 0 110-7 3.5 3.5 0 010 7z"/></svg><span>Pengaturan</span></button>
+      <i></i>
+      <div class="ctl"><button data-act="win-min" title="Kecil">&#8212;</button><button data-act="win-max" title="Besar">&#9633;</button><button class="x" data-act="win-close" title="Tutup">&#10005;</button></div>
+    </div>
+  </header>
+  <div id="body">
+    <nav id="side"><div id="nav"></div><div class="slogan"><img src="logo-rv.svg" alt=""><small>More Than Just a Launcher</small></div></nav>
+    <main id="view"></main>
+  </div>
+  <footer id="status"></footer>
+</div>
+<div id="menu"></div>
+<div id="overlay"></div>
+<div id="toasts"></div>
+<script src="app.js"></script>
+</body>
+</html>

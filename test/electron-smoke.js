@@ -1,0 +1,32 @@
+/* Uji asli: jalankan aplikasi Electron sungguhan dan panggil IPC lewat preload. Butuh layar (xvfb). */
+const { _electron } = require('playwright');
+const path = require('node:path');
+const fs = require('node:fs');
+(async () => {
+  const home = fs.mkdtempSync('/tmp/rv-home-');
+  const app = await _electron.launch({ executablePath: path.join(__dirname, '..', 'node_modules', 'electron', 'dist', 'electron'), args: [path.join(__dirname, '..'), '--no-sandbox', '--disable-gpu'], env: { ...process.env, APPDATA: home, HOME: home } });
+  const win = await app.firstWindow();
+  const errs = [];
+  win.on('pageerror', (e) => errs.push(e.message));
+  win.on('console', (m) => { if (m.type() === 'error' && !/ERR_TUNNEL|ERR_NAME|ERR_INTERNET/.test(m.text())) errs.push(m.text()); });
+  await win.waitForSelector('#view');
+  const call = (m, a) => win.evaluate(([m, a]) => window.rv.call(m, a), [m, a]);
+  const out = {};
+  out.info = (await call('app.info')).data.version;
+  out.badMethod = (await call('nope')).ok;
+  out.addAcc = (await call('accounts.addOffline', { name: 'Steve' })).ok;
+  out.badAcc = (await call('accounts.addOffline', { name: 'x' })).error;
+  out.create = (await call('instances.create', { name: 'Uji', mc: '1.21.1' })).ok;
+  const list = (await call('instances.list')).data;
+  out.instances = list.length;
+  out.traversal = (await call('mods.toggle', { id: list[0].id, file: '../../x' })).ok;
+  out.extBad = (await call('open.external', { url: 'file:///C:/Windows/system32/calc.exe' })).ok;
+  out.settingsDefaultAccent = (await call('settings.get')).data.accent;
+  const node = await win.evaluate(() => ({ require: typeof require, process: typeof process }));
+  out.isolation = JSON.stringify(node);
+  await win.reload(); await win.waitForTimeout(1500); out.view = (await win.evaluate(() => document.querySelector('#view').innerHTML)).slice(0, 160);
+  await win.screenshot({ path: process.argv[2] || '/tmp/rv-electron.png' });
+  console.log(JSON.stringify(out, null, 1));
+  console.log(errs.length ? 'ERROR JS: ' + errs.join(' | ') : 'tanpa error JS');
+  await app.close();
+})().catch((e) => { console.error('GAGAL', e.message.split('\n').slice(0, 6).join('\n')); process.exit(1); });
