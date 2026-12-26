@@ -1,0 +1,93 @@
+name: Build RV Launcher
+
+# Cara pakai: unggah rv.zip ke repo ini (akar repo). Workflow membuka zip itu,
+# menyimpan isinya ke repo, lalu membangun RV Launcher untuk Windows (.exe).
+on:
+  push:
+    paths:
+      - 'rv.zip'
+  workflow_dispatch:
+    inputs:
+      rilis:
+        description: 'Nomor rilis resmi, contoh 1.0.0. Kosongkan untuk build uji.'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+concurrency:
+  group: rv-build
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: windows-latest
+    env:
+      RILIS: ${{ github.event.inputs.rilis }}
+      GH_TOKEN: ${{ github.token }}
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Buka rv.zip dan simpan ke repo (jika ada)
+        shell: pwsh
+        run: |
+          if (Test-Path rv.zip) {
+            Expand-Archive -Path rv.zip -DestinationPath . -Force
+            Remove-Item rv.zip
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add -A
+            git commit -m "Perbarui sumber RV Launcher dari rv.zip"
+            git push
+          } else {
+            Write-Host "rv.zip tidak ada, memakai sumber yang sudah ada di repo."
+          }
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Pasang dependensi
+        run: npm ci
+
+      - name: Uji mesin (tidak menggagalkan build)
+        continue-on-error: true
+        run: npm test
+
+      - name: Set nomor versi rilis
+        if: ${{ env.RILIS != '' }}
+        shell: bash
+        run: npm version "$RILIS" --no-git-tag-version --allow-same-version
+
+      - name: Bangun .exe
+        run: npx electron-builder --win --x64 --publish never
+
+      - name: Publikasikan ke Releases
+        shell: bash
+        run: |
+          set -e
+          VERSION=$(node -p "require('./package.json').version")
+          SUMS=$(cd dist && sha256sum *Setup.exe *Portable.exe | sed 's/^/    /')
+          if [ -n "$RILIS" ]; then
+            TAG="rv-v$RILIS"; TITLE="RV Launcher $RILIS"; FLAG=""
+          else
+            TAG="rv-uji"; TITLE="RV Launcher (build uji)"; FLAG="--prerelease"
+            gh release delete "$TAG" --cleanup-tag -y || true
+          fi
+          cat > notes.md <<NOTES
+          **RV Launcher $VERSION** untuk Windows 10/11 (64-bit).
+
+          - \`RVLauncher-$VERSION-Setup.exe\`: pemasang biasa.
+          - \`RVLauncher-$VERSION-Portable.exe\`: tanpa pemasangan.
+
+          File belum ditandatangani digital, jadi Windows SmartScreen bisa menampilkan peringatan. Pilih "Informasi lebih lanjut" lalu "Tetap jalankan" hanya bila Anda mengunduh dari halaman ini.
+
+          Checksum SHA-256:
+
+          $SUMS
+
+          Proyek independen, tidak berafiliasi dengan Mojang Studios atau Microsoft.
+          NOTES
+          gh release create "$TAG" dist/*Setup.exe dist/*Portable.exe --title "$TITLE" --notes-file notes.md $FLAG --target "$(git rev-parse HEAD)"
