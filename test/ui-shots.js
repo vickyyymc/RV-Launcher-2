@@ -22,6 +22,7 @@ fs.mkdirSync(out, { recursive: true });
   await click('#nav [data-page="versi"]'); await page.waitForTimeout(300); await shot('1c-versi');
   await click('[data-act="ver-use"]'); await page.waitForTimeout(300); await shot('2-create');
   await click('[data-act="f-loader"][data-v="fabric"]'); await page.waitForTimeout(300); await shot('2b-create-fabric');
+  await click('[data-act="f-loader"][data-v="horizon"]'); await page.waitForTimeout(300); await shot('2c-create-horizon');
   await click('#nav [data-page="mods"]'); await page.waitForTimeout(300); await shot('3-mods');
   await click('[data-act="mtab"][data-v="browse"]'); await page.waitForTimeout(700); await shot('3b-mods-browse');
   await click('#nav [data-page="res"]'); await page.waitForTimeout(300); await shot('3c-resource');

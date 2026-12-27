@@ -4,7 +4,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { readJSON, writeJSON, rmrf, autoRamMB } = require('./util');
 
-const LOADERS = ['vanilla', 'fabric', 'forge', 'neoforge'];
+const LOADERS = ['vanilla', 'fabric', 'forge', 'neoforge', 'horizon'];
 
 class Instances {
   constructor(ctx) {
@@ -36,7 +36,8 @@ class Instances {
     const list = this.all();
     const i = list.findIndex((x) => x.id === id);
     if (i < 0) throw new Error('Instance tidak ditemukan.');
-    const allowedKeys = ['name', 'ram', 'versionId', 'lastPlayed', 'jvmArgs'];
+    const allowedKeys = ['name', 'ram', 'versionId', 'lastPlayed', 'jvmArgs', 'mc'];
+    if ('mc' in patch && !/^[0-9A-Za-z._+-]{1,40}$/.test(String(patch.mc))) throw new Error('Versi Minecraft tidak valid.');
     for (const k of allowedKeys) if (k in patch) list[i][k] = patch[k];
     if (typeof list[i].name === 'string') list[i].name = list[i].name.trim().slice(0, 40) || 'Instance';
     this.save(list);

@@ -304,3 +304,191 @@ test('jeda/lanjut unduhan: aliran berhenti saat dijeda dan selesai setelah dilan
     assert.equal(fs.statSync(dest).size, big.length);
   } finally { net.restore(); }
 });
+
+// ---------- Horizon (mesin Rust) ----------
+const H = require('../src/horizon');
+const { Game } = require('../src/game');
+
+function edKeys() {
+  const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
+  return { priv: privateKey, pub: publicKey.export({ type: 'spki', format: 'der' }).subarray(-32).toString('base64') };
+}
+const sha256 = (b) => crypto.createHash('sha256').update(b).digest('hex');
+
+test('horizon: tanda tangan Ed25519 dan SHA256SUMS', () => {
+  const k = edKeys();
+  const sums = Buffer.from(`${'a'.repeat(64)}  horizon-windows-x64.zip\n${'b'.repeat(64)} *horizon-linux-x86_64.tar.gz\n`);
+  const sign = (tag, buf) => crypto.sign(null, Buffer.concat([Buffer.from(`horizon release ${tag}\n`), buf]), k.priv).toString('base64');
+  assert.equal(H.verifySignature(sums, sign('nightly', sums) + '\n', 'nightly', [k.pub]), true);
+  assert.equal(H.verifySignature(sums, 'bogus\n' + sign('nightly', sums), 'nightly', [k.pub]), true, 'baris lain diabaikan');
+  assert.equal(H.verifySignature(Buffer.concat([sums, Buffer.from('x')]), sign('nightly', sums), 'nightly', [k.pub]), false, 'isi diubah');
+  assert.equal(H.verifySignature(sums, sign('nightly-2026', sums), 'nightly', [k.pub]), false, 'tag lain tidak boleh dipakai ulang');
+  assert.equal(H.verifySignature(sums, sign('nightly', sums), 'nightly', [edKeys().pub]), false, 'kunci lain');
+  assert.equal(H.verifySignature(sums, '', 'nightly', [k.pub]), false);
+  const m = H.parseSums(sums.toString());
+  assert.equal(m['horizon-windows-x64.zip'], 'a'.repeat(64));
+  assert.equal(m['horizon-linux-x86_64.tar.gz'], 'b'.repeat(64));
+  assert.equal(H.RELEASE_KEYS.length, 1);
+  assert.equal(Buffer.from(H.RELEASE_KEYS[0], 'base64').length, 32);
+});
+
+test('horizon: akun offline ditolak, akun Microsoft menghasilkan JSON sesi', () => {
+  assert.throws(() => H.sessionJson({ type: 'offline', name: 'Steve', uuid: 'x', token: '0' }), /akun Microsoft/);
+  const j = JSON.parse(H.sessionJson({ type: 'msa', name: 'Alex', uuid: '069a79f4-44e9-4726-a5be-fca90e38aaf5', token: 'TOK' }));
+  assert.deepEqual(j, { name: 'Alex', uuid: '069a79f444e94726a5befca90e38aaf5', access_token: 'TOK', user_type: 'msa' });
+});
+
+const FAKE_PREPARE = `#!/usr/bin/env node
+const fs=require('fs'),path=require('path');const a=process.argv.slice(2);const get=(f)=>a[a.indexOf(f)+1];
+if(a.includes('--launch-api')){console.log(JSON.stringify({launch_api:'0.1.1',horizon:'t',minecraft:'26.3',java_major:25,options:['--prepare','--server-jar','--minecraft-dir','--output','--complete','--progress','--java-home','--check','--launch-api'].map(n=>({name:n,value:null}))}));process.exit(0);}
+const out=get('--output');
+if(a.includes('--check')){process.exit(fs.existsSync(path.join(out,'ready'))?0:1);}
+fs.writeFileSync(path.join(out,'argv.json'),JSON.stringify(a));
+console.log(JSON.stringify({message:'mulai'}));console.log(JSON.stringify({fraction:0.5}));console.log(JSON.stringify({fraction:1}));
+if(process.env.FAKE_FAIL){console.log(JSON.stringify({error:'rusak'}));process.exit(1);}
+fs.writeFileSync(path.join(out,'ready'),'1');
+`;
+const FAKE_CLIENT = `#!/usr/bin/env node
+const fs=require('fs'),path=require('path');const a=process.argv.slice(2);const get=(f)=>a[a.indexOf(f)+1];
+if(a.includes('--launch-api')){console.log(JSON.stringify({launch_api:'0.1.1',minecraft:'26.3',options:['--resources','--game-dir','--home','--width','--height','--session-stdin','--launch-api'].map(n=>({name:n,value:null}))}));process.exit(0);}
+let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{fs.writeFileSync(path.join(get('--game-dir'),'seen.json'),JSON.stringify({argv:a,stdin:s}));console.log('Horizon: hello');process.exit(0);});
+`;
+
+function horizonFixture(net, keys, { tamper = false } = {}) {
+  const z = new AdmZip();
+  z.addFile('horizon-windows-x64/horizon-prepare', Buffer.from(FAKE_PREPARE));
+  z.addFile('horizon-windows-x64/horizon-client', Buffer.from(FAKE_CLIENT));
+  z.addFile('horizon-windows-x64/research-lock.json', Buffer.from('{}'));
+  for (const e of z.getEntries()) if (!e.entryName.endsWith('.json')) e.attr = ((0o100755 << 16) >>> 0);
+  const zip = z.toBuffer();
+  const sums = Buffer.from(`${sha256(tamper ? Buffer.from('lain') : zip)}  horizon-windows-x64.zip\n`);
+  const sig = crypto.sign(null, Buffer.concat([Buffer.from('horizon release nightly\n'), sums]), keys.priv).toString('base64');
+  const base = 'https://github.com/horizon-rust/horizon/releases/download/nightly';
+  net.put(`${base}/SHA256SUMS`, sums);
+  net.put(`${base}/SHA256SUMS.sig`, sig);
+  net.put(`${base}/horizon-windows-x64.zip`, zip);
+  // Minecraft 26.3 palsu
+  const client = net.put('https://c/c.jar', 'CJ');
+  const server = net.put('https://c/s.jar', 'SJ');
+  const idx = net.put('https://c/a34.json', { objects: {} });
+  const vj = net.put('https://c/26.3.json', {
+    id: '26.3', type: 'release', mainClass: 'x', javaVersion: { component: 'java-runtime-epsilon' }, libraries: [],
+    assetIndex: { id: '34', url: 'https://c/a34.json', sha1: sha1(idx), size: idx.length },
+    downloads: { client: { url: 'https://c/c.jar', sha1: sha1(client), size: client.length }, server: { url: 'https://c/s.jar', sha1: sha1(server), size: server.length } }
+  });
+  net.put('https://piston-meta.mojang.com/mc/game/version_manifest_v2.json', { versions: [{ id: '26.3', type: 'release', url: 'https://c/26.3.json', sha1: sha1(vj) }] });
+  const java = net.put('https://c/j.exe', 'J'); const javaw = net.put('https://c/jw.exe', 'JW');
+  const man = net.put('https://c/m.json', { files: { bin: { type: 'directory' },
+    'bin/java.exe': { type: 'file', downloads: { raw: { url: 'https://c/j.exe', sha1: sha1(java), size: java.length } } },
+    'bin/javaw.exe': { type: 'file', downloads: { raw: { url: 'https://c/jw.exe', sha1: sha1(javaw), size: javaw.length } } } } });
+  const ent = { 'java-runtime-epsilon': [{ manifest: { url: 'https://c/m.json', sha1: sha1(man), size: man.length } }] };
+  net.put('https://launchermeta.mojang.com/v1/products/java-runtime/2ec0cc96c44e5a76b9c8b7c39df7210883d12871/all.json', { 'windows-x64': ent, 'windows-arm64': ent, 'windows-x86': ent });
+  return { server, zip };
+}
+
+test('horizon: satu klik mengunduh semuanya, menyiapkan data, lalu menjalankan dengan sesi lewat stdin', async () => {
+  const net = installFakeNet();
+  try {
+    const keys = edKeys();
+    horizonFixture(net, keys);
+    const ctx = mkCtx();
+    ctx.horizonKeys = [keys.pub];
+    const instances = new Instances(ctx);
+    const inst = instances.create({ name: 'Rust', mc: '1.21.1', loader: 'horizon', loaderVersion: 'nightly' });
+    const accounts = { authFor: async () => ({ type: 'msa', name: 'Alex', uuid: '069a79f4-44e9-4726-a5be-fca90e38aaf5', token: 'RAHASIA-TOKEN' }) };
+    const game = new Game(ctx, instances, accounts);
+    const events = [];
+    const exit = await new Promise((resolve, reject) => {
+      game.play(inst.id, { onProgress: (e) => events.push(e), onExit: resolve }).catch(reject);
+    });
+    assert.equal(exit.code, 0);
+    // versi disesuaikan otomatis dengan pin build Horizon
+    assert.equal(instances.get(inst.id).mc, '26.3');
+    // semuanya diunduh: client, server jar, Java, aset
+    assert.ok(fs.existsSync(path.join(ctx.dirs.versions, '26.3', '26.3.jar')));
+    assert.ok(fs.existsSync(path.join(ctx.dirs.cache, 'horizon', 'server-26.3.jar')));
+    assert.ok(fs.existsSync(path.join(ctx.dirs.runtime, 'java-runtime-epsilon', 'bin', 'java.exe')));
+    // horizon-prepare dipanggil dengan argumen yang benar
+    const hb = JSON.parse(fs.readFileSync(path.join(ctx.dirs.root, 'horizon', 'build.json'), 'utf8'));
+    const prepared = path.join(ctx.dirs.root, 'horizon', 'prepared', hb.id);
+    const pargv = JSON.parse(fs.readFileSync(path.join(prepared, 'argv.json'), 'utf8'));
+    const pv = (f) => pargv[pargv.indexOf(f) + 1];
+    assert.ok(pargv.includes('--prepare') && pargv.includes('--complete'));
+    assert.equal(pv('--server-jar'), path.join(ctx.dirs.cache, 'horizon', 'server-26.3.jar'));
+    assert.equal(pv('--minecraft-dir'), ctx.dirs.mc);
+    assert.equal(pv('--java-home'), path.join(ctx.dirs.runtime, 'java-runtime-epsilon'));
+    assert.equal(pv('--output'), prepared);
+    assert.equal(pv('--progress'), 'json');
+    // progres persiapan naik dan tidak bisa dijeda
+    const pp = events.filter((e) => e.stage === 'Menyiapkan data game Rust').map((e) => e.percent);
+    assert.deepEqual(pp, [50, 100]);
+    assert.ok(events.some((e) => e.noPause));
+    // klien dijalankan: token hanya lewat stdin, tidak di argumen
+    const seen = JSON.parse(fs.readFileSync(path.join(ctx.dirs.instances, inst.id, 'game', 'seen.json'), 'utf8'));
+    assert.ok(!JSON.stringify(seen.argv).includes('RAHASIA-TOKEN'));
+    assert.deepEqual(JSON.parse(seen.stdin), { name: 'Alex', uuid: '069a79f444e94726a5befca90e38aaf5', access_token: 'RAHASIA-TOKEN', user_type: 'msa' });
+    assert.equal(seen.argv[seen.argv.indexOf('--resources') + 1], prepared);
+    assert.ok(seen.argv.includes('--session-stdin'));
+    assert.ok(game.logs.some((l) => l.includes('hello')));
+
+    // main lagi: tanpa mengunduh ulang build dan tanpa menyiapkan ulang data
+    const before = fs.statSync(path.join(prepared, 'argv.json')).mtimeMs;
+    let urls = [];
+    const f0 = global.fetch; global.fetch = (u, ...r) => { urls.push(String(u)); return f0(u, ...r); };
+    const exit2 = await new Promise((resolve, reject) => { game.play(inst.id, { onExit: resolve }).catch(reject); });
+    global.fetch = f0;
+    assert.equal(exit2.code, 0);
+    assert.ok(!urls.some((u) => u.includes('horizon-rust')), 'build Horizon tidak diunduh ulang: ' + urls.filter((u) => u.includes('horizon')));
+    assert.equal(fs.statSync(path.join(prepared, 'argv.json')).mtimeMs, before);
+  } finally { net.restore(); }
+});
+
+test('horizon: akun offline gagal cepat sebelum mengunduh apa pun', async () => {
+  const net = installFakeNet();
+  try {
+    const keys = edKeys(); horizonFixture(net, keys);
+    const ctx = mkCtx(); ctx.horizonKeys = [keys.pub];
+    const instances = new Instances(ctx);
+    const inst = instances.create({ name: 'R', mc: '26.3', loader: 'horizon', loaderVersion: 'nightly' });
+    const game = new Game(ctx, instances, { authFor: async () => ({ type: 'offline', name: 'Steve', uuid: 'u', token: '0' }) });
+    let fetched = 0; const f0 = global.fetch; global.fetch = (...a) => { fetched++; return f0(...a); };
+    await assert.rejects(game.play(inst.id, {}), /akun Microsoft/);
+    global.fetch = f0;
+    assert.equal(fetched, 0);
+    assert.equal(game.busy, false);
+  } finally { net.restore(); }
+});
+
+test('horizon: build dengan hash salah atau tanda tangan palsu ditolak dan tidak dipasang', async () => {
+  for (const mode of ['hash', 'sig']) {
+    const net = installFakeNet();
+    try {
+      const keys = edKeys();
+      horizonFixture(net, keys, { tamper: mode === 'hash' });
+      const ctx = mkCtx();
+      ctx.horizonKeys = mode === 'sig' ? [edKeys().pub] : [keys.pub];
+      await assert.rejects(H.ensureBuild(ctx, { report() {}, keys: ctx.horizonKeys }), mode === 'hash' ? /SHA-256/ : /Tanda tangan/);
+      assert.ok(!fs.existsSync(path.join(ctx.dirs.root, 'horizon', 'build.json')));
+      assert.ok(!fs.existsSync(path.join(ctx.dirs.root, 'horizon', 'builds')) || fs.readdirSync(path.join(ctx.dirs.root, 'horizon', 'builds')).length === 0);
+    } finally { net.restore(); }
+  }
+});
+
+test('horizon: zip berbahaya (zip-slip) ditolak; persiapan gagal melaporkan pesan error build', async () => {
+  const bad = new AdmZip(); bad.addFile('xx/evil.txt', Buffer.from('x'));
+  const dest = fs.mkdtempSync(path.join(os.tmpdir(), 'rvz-'));
+  const zp = path.join(dest, 'z.zip');
+  fs.writeFileSync(zp, Buffer.from(bad.toBuffer().toString('latin1').replaceAll('xx/evil.txt', '../evil.txt'), 'latin1'));
+  assert.throws(() => H.extractZip(zp, path.join(dest, 'out')), /tidak aman/);
+  assert.ok(!fs.existsSync(path.join(dest, 'evil.txt')));
+
+  const net = installFakeNet();
+  try {
+    const keys = edKeys(); horizonFixture(net, keys);
+    const ctx = mkCtx(); ctx.horizonKeys = [keys.pub];
+    const instances = new Instances(ctx);
+    const inst = instances.create({ name: 'R', mc: '26.3', loader: 'horizon', loaderVersion: 'nightly' });
+    process.env.FAKE_FAIL = '1';
+    try { await assert.rejects(prepare(ctx, inst, {}), /Persiapan Horizon gagal: rusak/); } finally { delete process.env.FAKE_FAIL; }
+  } finally { net.restore(); }
+});

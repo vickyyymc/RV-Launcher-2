@@ -7,6 +7,7 @@ const { fileOK, readJSON, writeJSON } = require('./util');
 const V = require('./versions');
 const L = require('./loaders');
 const J = require('./java');
+const H = require('./horizon');
 
 function dedupe(tasks) {
   const m = new Map();
@@ -117,6 +118,14 @@ async function runLoaderInstaller(ctx, inst, javaCmd, { signal, report }) {
 async function prepare(ctx, inst, { signal, onProgress = () => {}, gate } = {}) {
   const report = (o) => onProgress(o);
   const settings = ctx.settings();
+  const isHorizon = inst.loader === 'horizon';
+  let hBuild = null;
+  if (isHorizon) {
+    // Mesin Rust: ambil build dulu, karena ia yang menentukan versi Minecraft yang dipakai (mis. 26.3).
+    hBuild = await H.ensureBuild(ctx, { signal, report, gate, keys: ctx.horizonKeys });
+    const api = await H.launchApi(path.join(hBuild.dir, 'horizon-prepare' + H.EXE), signal);
+    if (api.minecraft) inst = { ...inst, mc: String(api.minecraft) };
+  }
   report({ stage: 'Memeriksa versi…', percent: 0 });
   await V.ensureVanillaJson(ctx, inst.mc, signal);
 
@@ -134,11 +143,27 @@ async function prepare(ctx, inst, { signal, onProgress = () => {}, gate } = {}) 
     for (const d of runtimePlan.dirs) fs.mkdirSync(d, { recursive: true });
     g.tasks.push(...runtimePlan.tasks);
   }
+  let serverJar = '';
+  if (isHorizon) {
+    const srv = g.ver.downloads?.server;
+    if (!srv) throw new Error('Berkas server Minecraft tidak tersedia untuk ' + inst.mc);
+    serverJar = path.join(ctx.dirs.cache, 'horizon', `server-${inst.mc}.jar`);
+    g.tasks.push({ url: srv.url, dest: serverJar, sha1: srv.sha1, size: srv.size });
+  }
   await runDownloads(g.tasks, { signal, report, stage: 'Mengunduh game', gate });
   if (runtimePlan) J.markRuntimeReady(ctx, component);
 
   const javaCmd = useOwnJava ? settings.javaPath : J.javaExe(ctx, component, true);
   const javaPath = useOwnJava ? settings.javaPath : J.javaExe(ctx, component, false);
+
+  if (isHorizon) {
+    const gameDirH = path.join(ctx.dirs.instances, inst.id, 'game');
+    fs.mkdirSync(gameDirH, { recursive: true });
+    const javaHome = useOwnJava ? path.dirname(path.dirname(settings.javaPath)) : J.runtimeDir(ctx, component);
+    const prepared = await H.prepareResources(ctx, hBuild, { serverJar, javaHome }, { signal, report });
+    report({ stage: 'Siap', percent: 100 });
+    return { horizon: { build: hBuild, prepared }, mc: inst.mc, versionId: inst.mc, gameDir: gameDirH, javaPath };
+  }
 
   // Tahap 2: loader
   let versionId = inst.versionId || inst.mc;

@@ -58,6 +58,7 @@ const handlers = {
   'settings.get': () => settings.get(),
   'settings.set': (p) => settings.set(p),
   'versions.list': async () => (await listVersions(ctx)).map((v) => ({ id: v.id, type: v.type, time: v.releaseTime })),
+  'horizon.version': () => require('./src/horizon').supportedVersion(),
   'loaders.list': ({ loader, mc }) => listLoaderVersions(loader, mc),
 
   'instances.list': () => instances.all(),

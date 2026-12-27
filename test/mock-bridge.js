@@ -27,7 +27,7 @@
     'versions.list': () => [{ id: '1.21.11', type: 'release', time: '2026-06-02T10:00:00+00:00' }, { id: '1.21.4', type: 'release', time: '2024-12-03T10:00:00+00:00' }, { id: '1.20.1', type: 'release', time: '2023-06-12T10:00:00+00:00' }, { id: '25w10a', type: 'snapshot', time: '2025-03-05T10:00:00+00:00' }, { id: 'b1.7.3', type: 'old_beta', time: '2011-07-08T00:00:00+00:00' }],
     'art.url': () => '',
     'packs.list': ({ kind }) => (kind === 'shaderpacks' ? [{ name: 'BSL_v8.2.zip', dir: false, size: 2400000 }, { name: 'ComplementaryReimagined.zip', dir: false, size: 1800000 }] : [{ name: 'Faithful 32x.zip', dir: false, size: 9800000 }, { name: 'Fresh Animations', dir: true, size: 0 }]),
-    'loaders.list': ({ loader }) => (loader === 'fabric' ? [{ id: '0.19.2', label: '0.19.2' }, { id: '0.19.1', label: '0.19.1' }] : [{ id: 'x', label: '47.3.0' }]),
+    'loaders.list': ({ loader }) => (loader === 'horizon' ? [{ id: 'nightly', label: 'Nightly (terbaru)' }] : loader === 'fabric' ? [{ id: '0.19.2', label: '0.19.2' }, { id: '0.19.1', label: '0.19.1' }] : [{ id: 'x', label: '47.3.0' }]),
     'mods.installed': () => mods,
     'mods.search': () => [
       { id: 'p1', title: 'Sodium', description: 'Mesin render modern yang membuat game jauh lebih cepat.', icon: '', downloads: 52000000, author: 'jellysquid3' },

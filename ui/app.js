@@ -21,7 +21,7 @@ const ACCENTS = [
   { id: 'ember', name: 'Bara', c: ['#ffd27a', '#d9892a', '#cc3f4a'] },
   { id: 'ocean', name: 'Samudra', c: ['#6fd3e0', '#1f5fd0', '#14a3a8'] }
 ];
-const LOADER_NAMES = { vanilla: 'Vanilla', fabric: 'Fabric', forge: 'Forge', neoforge: 'NeoForge' };
+const LOADER_NAMES = { vanilla: 'Vanilla', fabric: 'Fabric', forge: 'Forge', neoforge: 'NeoForge', horizon: 'Horizon (Rust)' };
 const ICONS = {
   home: '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M12 3 2 12h3v8h5v-6h4v6h5v-8h3z"/></svg>',
   inst: '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M12 2 3 7v10l9 5 9-5V7zm0 2.2 6.4 3.5L12 11.2 5.6 7.7zM5 9.4l6 3.3v6.6l-6-3.3zm8 9.9v-6.6l6-3.3v6.6z"/></svg>',
@@ -219,6 +219,7 @@ function pageCreate() {
       <select class="in-s" id="f-mc">${mcOptions()}</select>
       <label class="muted" style="display:flex;gap:8px;margin-top:8px;align-items:center"><input type="checkbox" id="f-snap" ${f.snap ? 'checked' : ''}> Tampilkan snapshot</label></div>
     <div class="field"><span class="lbl">Loader</span><div class="pills">${Object.entries(LOADER_NAMES).map(([id, n]) => `<button class="pill ${f.loader === id ? 'on' : ''}" data-act="f-loader" data-v="${id}">${n}</button>`).join('')}</div></div>
+    ${f.loader === 'horizon' ? `<div class="field"><div class="glass" style="padding:12px 14px;line-height:1.5"><b>Mesin Rust Horizon</b><br><span class="muted">Satu klik: unduh Minecraft ${esc(f.horizonMc || 'terbaru dari Horizon')}, Java, mesin Horizon, lalu siapkan datanya otomatis. Wajib akun Microsoft yang memiliki Minecraft Java (mode offline dan mod Fabric/Forge tidak didukung). Pertama kali butuh beberapa menit dan beberapa GB ruang.</span></div></div>` : ''}
     ${f.loader !== 'vanilla' ? `<div class="field"><span class="lbl">Versi ${LOADER_NAMES[f.loader]}</span><select class="in-s" id="f-lv">${loaderOptions()}</select></div>` : ''}
     <div class="field"><span class="lbl">RAM game: <b id="f-ram-l" style="color:#fff">${ramLabel()}</b></span><input type="range" id="f-ram" min="0" max="${maxRam}" step="512" value="${f.ram}"></div>
   </div>
@@ -268,6 +269,9 @@ function pageMods() {
   if (cur.loader === 'vanilla') {
     return `<div class="empty"><h1>${esc(cur.name)} memakai Vanilla</h1><p class="muted" style="margin-bottom:20px">Vanilla tidak menjalankan mod. Buat instance baru dengan Fabric, Forge, atau NeoForge.</p><button class="btn primary" data-act="goto" data-page="create">Buat instance</button></div>`;
   }
+  if (cur.loader === 'horizon') {
+    return `<div class="empty"><h1>${esc(cur.name)} memakai mesin Rust Horizon</h1><p class="muted" style="margin-bottom:20px">Horizon tidak memakai mod Fabric/Forge/NeoForge. Pakai resource pack lewat menu Resource Packs, atau buat instance Fabric/Forge untuk mod.</p><button class="btn primary" data-act="goto" data-page="create">Buat instance</button></div>`;
+  }
   const m = S.mods;
   const tabs = `<div class="tabs"><button class="${m.tab === 'installed' ? 'on' : ''}" data-act="mtab" data-v="installed">Terpasang</button><button class="${m.tab === 'browse' ? 'on' : ''}" data-act="mtab" data-v="browse">Jelajah</button></div>`;
   let body;
@@ -291,7 +295,7 @@ function pageMods() {
 
 async function loadMods() {
   const cur = active();
-  if (!cur || cur.loader === 'vanilla') return;
+  if (!cur || cur.loader === 'vanilla' || cur.loader === 'horizon') return;
   try { S.mods.list = await api('mods.installed', { id: cur.id }); } catch (e) { fail(e); }
   if (S.page === 'mods') render();
 }
@@ -397,6 +401,7 @@ function renderDl() {
   $('#dl-bar').style.setProperty('--p', p + '%');
   $('#dl-pct').textContent = p + '%';
   $('#dl-st').textContent = (d.stage || 'Mengunduh file game') + (d.stage && !d.stage.endsWith('…') ? '…' : '');
+  $('#dl-pause').style.display = d.noPause ? 'none' : '';
   $('#dl-pause').innerHTML = d.paused ? '&#9654; Lanjut' : '&#10074;&#10074; Jeda';
 }
 
@@ -483,7 +488,16 @@ const actions = {
     $('#overlay').onclick = (e) => { if (e.target.closest('[data-x]')) { closeDialog(); $('#overlay').onclick = null; } };
     const b = $('#logbox'); b.scrollTop = b.scrollHeight;
   },
-  'f-loader': (d) => { S.form.loader = d.v; S.form.loaderVersion = ''; loadLoaders(); render(); },
+  'f-loader': (d) => {
+    S.form.loader = d.v; S.form.loaderVersion = '';
+    if (d.v === 'horizon') {
+      api('horizon.version').then((mc) => {
+        if (!mc || S.form.loader !== 'horizon') return;
+        S.form.mc = mc; S.form.horizonMc = mc;
+        if (!S.form.name.trim()) S.form.name = `Minecraft ${mc} (Rust)`;
+        loadLoaders(); render();
+      }).catch(() => {});
+    } loadLoaders(); render(); },
   'f-create': async () => {
     const f = S.form;
     try {

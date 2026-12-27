@@ -5,6 +5,7 @@ const { spawn } = require('node:child_process');
 const { prepare } = require('./installer');
 const { Gate } = require('./net');
 const { buildLaunch, extractNatives } = require('./launch');
+const H = require('./horizon');
 
 class Game {
   constructor(ctx, instances, accounts) {
@@ -29,6 +30,13 @@ class Game {
     onLog?.(line);
   }
 
+  syncInstance(inst, prep) {
+    const patch = {};
+    if (prep.versionId !== inst.versionId) patch.versionId = prep.versionId;
+    if (prep.mc && prep.mc !== inst.mc) patch.mc = prep.mc;
+    if (Object.keys(patch).length) this.instances.update(inst.id, patch);
+  }
+
   async install(instId, { onProgress } = {}) {
     const inst = this.instances.get(instId);
     if (!inst) throw new Error('Instance tidak ditemukan.');
@@ -36,7 +44,7 @@ class Game {
     this.gate = new Gate();
     try {
       const prep = await prepare(this.ctx, inst, { signal: this.abort.signal, onProgress, gate: this.gate });
-      if (prep.versionId !== inst.versionId) this.instances.update(inst.id, { versionId: prep.versionId });
+      this.syncInstance(inst, prep);
       return prep;
     } finally {
       this.abort = null;
@@ -55,11 +63,30 @@ class Game {
     let auth;
     try {
       auth = await this.accounts.authFor(null, settings.msClientId, this.abort.signal);
+      if (inst.loader === 'horizon') H.sessionJson(auth);   // gagal cepat bila bukan akun Microsoft
       prep = await prepare(this.ctx, inst, { signal: this.abort.signal, onProgress, gate: this.gate });
-      if (prep.versionId !== inst.versionId) this.instances.update(inst.id, { versionId: prep.versionId });
+      this.syncInstance(inst, prep);
     } finally {
       this.abort = null;
       this.gate = null;
+    }
+    if (prep.horizon) {
+      const home = path.join(path.dirname(prep.gameDir), 'home');
+      fs.mkdirSync(home, { recursive: true });
+      const hc = await H.buildClientArgs(prep.horizon.build, { prepared: prep.horizon.prepared, gameDir: prep.gameDir, homeDir: home, settings }, null);
+      this.logs = [];
+      const hchild = spawn(hc.command, hc.args, { cwd: hc.cwd, windowsHide: false, stdio: ['pipe', 'pipe', 'pipe'] });
+      this.child = hchild;
+      hchild.stdin.on('error', () => {});
+      hchild.stdin.end(H.sessionJson(auth));
+      const hfeed = (d) => d.toString().split(/\r?\n/).filter(Boolean).forEach((l) => this.pushLog(l, onLog));
+      hchild.stdout.on('data', hfeed);
+      hchild.stderr.on('data', hfeed);
+      this.instances.update(inst.id, { lastPlayed: Date.now() });
+      onStart?.();
+      hchild.on('error', (e) => { this.child = null; onExit?.({ code: -1, error: e.message }); });
+      hchild.on('close', (code) => { this.child = null; onExit?.({ code }); });
+      return;
     }
     extractNatives(prep.natives, path.join(path.dirname(prep.gameDir), 'natives'));
     const cmd = buildLaunch({

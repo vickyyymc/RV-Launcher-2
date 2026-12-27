@@ -28,6 +28,7 @@ function neoPrefix(mc) {
 
 /** Daftar versi loader untuk satu versi Minecraft: [{id, label}] terbaru dulu. */
 async function listLoaderVersions(loader, mc) {
+  if (loader === 'horizon') return [{ id: 'nightly', label: 'Nightly (terbaru)' }];
   if (loader === 'fabric') {
     const arr = await getJSON(`${FABRIC}/${encodeURIComponent(mc)}`);
     return arr.map((x) => ({ id: x.loader.version, label: x.loader.version + (x.loader.stable ? '' : ' (beta)') }));

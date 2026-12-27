@@ -15,7 +15,7 @@ Launcher Minecraft Java untuk **Windows**, versi PC dari keluarga RadeonLauncher
 - Mode ringan untuk PC lemah: efek kaca dan animasi bisa dimatikan. Otomatis mati di PC dengan RAM 4 GB atau CPU 4 inti ke bawah.
 - Delapan warna aksen. Latar dan gambar popup unduhan bisa diganti dengan gambar Anda sendiri (Pengaturan > Tampilan). Latar bawaan adalah karya orisinal.
 
-Mesin Rust (Starling) belum ada untuk Windows, jadi hanya tersedia di versi Android.
+Mesin Rust: tersedia lewat Horizon (loader "Horizon (Rust)", Minecraft 26.3, wajib akun Microsoft pemilik game). Starling sendiri hanya untuk Android, jadi hanya tersedia di versi Android.
 
 ## Memakai
 
