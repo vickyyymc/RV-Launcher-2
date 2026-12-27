@@ -492,3 +492,83 @@ test('horizon: zip berbahaya (zip-slip) ditolak; persiapan gagal melaporkan pesa
     try { await assert.rejects(prepare(ctx, inst, {}), /Persiapan Horizon gagal: rusak/); } finally { delete process.env.FAKE_FAIL; }
   } finally { net.restore(); }
 });
+
+// ---------- Katalog Horizon ----------
+const R = require('../src/registry');
+
+function mkIndex(net, files) {
+  const mk = (name, content) => { const b = net.put('https://dl/' + name, content); return { name, url: 'https://dl/' + name, size: b.length, sha256: sha256(b) }; };
+  const f = Object.fromEntries(Object.entries(files).map(([n, c]) => [n, mk(n, c)]));
+  const v = (game, file, ver = '1.0') => ({ version: ver, game, file });
+  return {
+    schema: 1,
+    projects: [
+      { id: 'golden', kind: 'shader', name: 'Golden Hour', summary: 'warm', downloads: 50, versions: [v('26.4.1', f['golden.hshader'])] },
+      { id: 'oldshade', kind: 'shader', name: 'Old Shade', summary: 'lama', downloads: 999, versions: [v('26.3', f['golden.hshader'])] },
+      { id: 'irisish', kind: 'shaderpack', name: 'Iris Style', summary: 'zip', downloads: 10, versions: [v('26.4.1', f['iris.zip'])] },
+      { id: 'texpack', kind: 'resourcepack', name: 'Tex', summary: 'tekstur', downloads: 5, versions: [v('26.4.1', f['tex.zip'])] },
+      { id: 'amod', kind: 'native-mod', name: 'Mod', summary: 'x', versions: [v('26.4.1', f['golden.hshader'])] },
+      { id: 'evil', kind: 'shader', name: 'Evil', summary: 'x', versions: [v('26.4.1', { ...f['golden.hshader'], name: '../evil.hshader' })] },
+      { id: 'plain', kind: 'shader', name: 'Plain Http', summary: 'x', versions: [v('26.4.1', { ...f['golden.hshader'], url: 'http://dl/golden.hshader' })] },
+      { id: 'nohash', kind: 'shader', name: 'No Hash', summary: 'x', versions: [v('26.4.1', { ...f['golden.hshader'], sha256: '' })] },
+      { id: 'badhash', kind: 'shader', name: 'Bad Hash', summary: 'x', versions: [v('26.4.1', { ...f['golden.hshader'], sha256: 'a'.repeat(64) })] },
+      { id: 'gone', kind: 'shader', name: 'Gone', summary: 'x', versions: [v('26.4.1', f['golden.hshader'])] }
+    ],
+    revoked: [{ id: 'gone', reason: 'bahaya' }]
+  };
+}
+
+test('katalog Horizon: pencarian menyaring jenis, versi game, dan yang dicabut', async () => {
+  const net = installFakeNet();
+  try {
+    const idx = mkIndex(net, { 'golden.hshader': 'GOLD', 'iris.zip': 'IRIS', 'tex.zip': 'TEX' });
+    const sh = R.search(idx, 'shaderpacks', { mc: '26.4.1' });
+    const ids = sh.map((x) => x.id);
+    assert.ok(ids.includes('golden') && ids.includes('irisish'));
+    assert.ok(!ids.includes('amod') && !ids.includes('texpack') && !ids.includes('gone'));
+    assert.equal(ids.indexOf('oldshade') > ids.indexOf('golden'), true, 'yang cocok versi diurutkan lebih dulu walau unduhan lebih sedikit');
+    assert.equal(sh.find((x) => x.id === 'oldshade').compatible, false);
+    assert.deepEqual(R.search(idx, 'resourcepacks', { mc: '26.4.1' }).map((x) => x.id), ['texpack']);
+    assert.deepEqual(R.search(idx, 'shaderpacks', { mc: '26.4.1', query: 'iris' }).map((x) => x.id), ['irisish']);
+  } finally { net.restore(); }
+});
+
+test('katalog Horizon: pemasangan memeriksa SHA-256, https, nama berkas, dan versi', async () => {
+  const net = installFakeNet();
+  try {
+    const idx = mkIndex(net, { 'golden.hshader': 'GOLD', 'iris.zip': 'IRIS', 'tex.zip': 'TEX' });
+    const ctx = mkCtx();
+    const gameDir = path.join(ctx.dirs.root, 'g');
+    const ins = (projectId, kind = 'shaderpacks', extra = {}) => R.install(ctx, { gameDir, kind, projectId, mc: '26.4.1', idx, ...extra });
+    const r = await ins('golden');
+    assert.equal(r.name, 'golden.hshader');
+    assert.equal(fs.readFileSync(path.join(gameDir, 'shaderpacks', 'golden.hshader'), 'utf8'), 'GOLD');
+    await ins('texpack', 'resourcepacks');
+    assert.ok(fs.existsSync(path.join(gameDir, 'resourcepacks', 'tex.zip')));
+    await assert.rejects(ins('badhash'), /SHA-256 tidak cocok/);
+    assert.ok(!fs.existsSync(path.join(gameDir, 'shaderpacks', 'badhash')));
+    await assert.rejects(ins('nohash'), /tidak memberi SHA-256/);
+    await assert.rejects(ins('plain'), /https/);
+    await assert.rejects(ins('evil'), /Nama berkas/);
+    assert.ok(!fs.existsSync(path.join(gameDir, 'evil.hshader')) && !fs.existsSync(path.join(ctx.dirs.root, 'evil.hshader')));
+    await assert.rejects(ins('gone'), /dicabut/);
+    await assert.rejects(ins('oldshade'), /Hanya tersedia untuk Minecraft 26.3/);
+    await assert.rejects(ins('texpack'), /tidak ditemukan/, 'jenis salah untuk folder ini');
+    await assert.rejects(ins('amod'), /tidak ditemukan/);
+  } finally { net.restore(); }
+});
+
+test('katalog Horizon: indeks diambil, disimpan, dan dipakai saat offline; skema asing ditolak', async () => {
+  const net = installFakeNet();
+  try {
+    const ctx = mkCtx();
+    net.put(R.INDEX_URL, JSON.stringify({ schema: 1, projects: [{ id: 'a', kind: 'shader', name: 'A', versions: [] }] }));
+    const idx = await R.loadIndex(ctx);
+    assert.equal(idx.projects.length, 1);
+    net.files.delete(R.INDEX_URL);
+    assert.equal((await R.loadIndex(ctx)).projects.length, 1, 'pakai cache');
+    const ctx2 = mkCtx();
+    net.put(R.INDEX_URL, JSON.stringify({ schema: 2, projects: [] }));
+    await assert.rejects(R.loadIndex(ctx2), /Skema katalog|Tidak bisa/);
+  } finally { net.restore(); }
+});

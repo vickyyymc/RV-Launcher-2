@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { safeJoin } = require('./util');
 
-const KINDS = { resourcepacks: ['zip'], shaderpacks: ['zip'] };
+const KINDS = { resourcepacks: ['zip'], shaderpacks: ['zip', 'hshader'] };
 
 function dirOf(gameDir, kind) {
   if (!KINDS[kind]) throw new Error('Jenis tidak dikenal.');
@@ -14,7 +14,7 @@ function list(gameDir, kind) {
   const d = dirOf(gameDir, kind);
   if (!fs.existsSync(d)) return [];
   return fs.readdirSync(d, { withFileTypes: true })
-    .filter((e) => e.isDirectory() || /\.zip$/i.test(e.name))
+    .filter((e) => e.isDirectory() || /\.(zip|hshader)$/i.test(e.name))
     .map((e) => {
       const full = path.join(d, e.name);
       let size = 0;
@@ -29,7 +29,7 @@ function add(gameDir, kind, files) {
   fs.mkdirSync(d, { recursive: true });
   let n = 0;
   for (const f of files) {
-    if (!/\.zip$/i.test(f)) continue;
+    if (!(kind === 'shaderpacks' ? /\.(zip|hshader)$/i : /\.zip$/i).test(f)) continue;
     fs.copyFileSync(f, path.join(d, path.basename(f)));
     n++;
   }

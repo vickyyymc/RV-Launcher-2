@@ -5,6 +5,7 @@
     instances: [
       { id: 'a1', name: 'Survival Fabric', mc: '1.21.11', loader: 'fabric', loaderVersion: '0.19.2', versionId: '', ram: 3072 },
       { id: 'a2', name: '1.20.1', mc: '1.20.1', loader: 'forge', loaderVersion: '1.20.1-47.3.0', versionId: '', ram: 0 },
+      { id: 'a4', name: 'Rust 26.4.1', mc: '26.4.1', loader: 'horizon', loaderVersion: 'nightly', versionId: '', ram: 0 },
       { id: 'a3', name: 'Vanilla Test', mc: '1.21.4', loader: 'vanilla', loaderVersion: '', versionId: '', ram: 0 }
     ],
     accounts: { selected: 'u1', list: [{ id: 'u1', type: 'msa', name: 'vickyy', uuid: 'abc' }, { id: 'u2', type: 'offline', name: 'Tamu', uuid: 'def' }] }
@@ -20,6 +21,8 @@
     'app.info': () => ({ version: '1.0.0', dataDir: 'C:\\Users\\vicky\\AppData\\Roaming\\RVLauncher', totalRamMB: 8192, autoRamMB: 3072, freeRamMB: 2560, cores: 8 }),
     'settings.get': () => db.settings,
     'settings.set': (p) => Object.assign(db.settings, p),
+    'registry.search': () => [{ id: 'golden_hour', name: 'Golden Hour', summary: 'Langit hangat dan dua efek post.', icon: '', downloads: 120, version: '1.0.0', game: '26.4.1', compatible: true, signed: true }, { id: 'old', name: 'Old Shade', summary: 'Versi lama.', icon: '', downloads: 900, version: '1.2', game: '26.3', compatible: false, signed: false }],
+    'registry.install': () => ({ name: 'golden.hshader', version: '1.0.0' }),
     'instances.list': () => db.instances,
     'accounts.list': () => db.accounts,
     'accounts.select': ({ id }) => { db.accounts.selected = id; },

@@ -40,6 +40,7 @@ const S = {
   page: 'home', settings: {}, info: {}, instances: [], accounts: { selected: '', list: [] },
   versions: null, loaderList: [], loaderLoading: false,
   form: { name: '', mc: '', snap: false, loader: 'vanilla', loaderVersion: '', ram: 0 },
+  pk: { tab: 'installed', q: '', results: [], loading: false },
   mods: { tab: 'installed', list: [], results: [], q: '', loading: false },
   setTab: 'tampilan', q: '', vtype: 'release', packs: [], artUrl: '', dl: null, running: null, log: [], logAll: [], menuOpen: false, maximized: false
 };
@@ -171,11 +172,34 @@ function pagePacks(kind) {
   const cur = active();
   const title = kind === 'res' ? 'Resource Packs' : 'Shader Packs';
   if (!cur) return `<div class="glass panel empty"><h1>Belum ada instance</h1><p class="muted">Buat instance dulu.</p></div>`;
-  const note = kind === 'shader' ? '<p class="muted" style="margin-bottom:12px">Shader butuh Iris (Fabric/NeoForge) atau OptiFine terpasang di instance ini.</p>' : '';
-  const rows = S.packs.length ? S.packs.map((x) => `<div class="mrow"><div class="ic">${esc(x.name[0].toUpperCase())}</div><div class="nm"><b>${esc(x.name)}</b><span>${x.dir ? 'Folder' : fmtSize(x.size)}</span></div><button class="btn sm danger" data-act="pack-del" data-name="${esc(x.name)}">Hapus</button></div>`).join('')
-    : '<p class="muted" style="padding:8px 4px">Belum ada paket. Tekan Tambah (.zip) atau buka folder.</p>';
-  return `<div class="glass panel"><h2>${ICONS[kind]}${title}<span class="grow"></span><span class="muted" style="font-size:13px;font-weight:500">${esc(cur.name)}</span>
-    <button class="btn sm" data-act="pack-folder">Buka folder</button><button class="btn sm primary" data-act="pack-add">+ Tambah (.zip)</button></h2>${note}${rows}</div>`;
+  const hz = cur.loader === 'horizon';
+  const note = kind === 'shader' ? (hz ? '<p class="muted" style="margin-bottom:12px">Pilih paketnya di dalam game: Options &gt; Video Settings &gt; Shaders &gt; Shader Packs. Hanya satu yang aktif.</p>' : '<p class="muted" style="margin-bottom:12px">Shader butuh Iris (Fabric/NeoForge) atau OptiFine terpasang di instance ini.</p>') : '';
+  const tabs = hz ? `<div class="tabs" style="margin-bottom:12px"><button class="${S.pk.tab === 'installed' ? 'on' : ''}" data-act="pktab" data-v="installed">Terpasang</button><button class="${S.pk.tab === 'browse' ? 'on' : ''}" data-act="pktab" data-v="browse">Jelajah Horizon</button></div>` : '';
+  let rows;
+  if (hz && S.pk.tab === 'browse') {
+    rows = `<div class="toolbar"><input class="in-t" id="pk-q" placeholder="Cari di katalog Horizon…" value="${esc(S.pk.q)}"></div>` +
+      (S.pk.loading ? '<p class="muted" style="padding:12px">Memuat katalog…</p>' : (S.pk.results.length ? '' : '<p class="muted" style="padding:12px">Tidak ada hasil untuk Minecraft ' + esc(cur.mc) + '.</p>')) +
+      S.pk.results.map((x) => `<div class="mrow"><div class="ic">${x.icon ? `<img src="${esc(x.icon)}" alt="">` : esc((x.name || '?')[0].toUpperCase())}</div><div class="nm"><b>${esc(x.name)}</b><span>${esc(x.summary)}</span></div><div class="vv">${x.compatible ? esc(x.version) : `untuk ${esc(x.game || '?')}`}${x.signed ? '' : ' · tanpa tanda tangan'}</div><button class="btn sm primary" data-act="pk-install" data-pid="${esc(x.id)}" ${x.compatible ? '' : 'disabled'}>Pasang</button></div>`).join('');
+  } else {
+    rows = S.packs.length ? S.packs.map((x) => `<div class="mrow"><div class="ic">${esc(x.name[0].toUpperCase())}</div><div class="nm"><b>${esc(x.name)}</b><span>${x.dir ? 'Folder' : fmtSize(x.size)}</span></div><button class="btn sm danger" data-act="pack-del" data-name="${esc(x.name)}">Hapus</button></div>`).join('')
+      : '<p class="muted" style="padding:8px 4px">Belum ada paket. Tekan Tambah paket' + (hz ? ', buka tab Jelajah Horizon,' : '') + ' atau buka folder.</p>';
+  }
+  return `<div class="glass panel"><h2><span style="display:inline-flex;width:26px;height:26px;color:var(--c2)">${ICONS[kind]}</span>${title}<span class="grow"></span><span class="muted" style="font-size:13px;font-weight:500">${esc(cur.name)}</span>
+    <button class="btn sm" data-act="pack-folder">Buka folder</button><button class="btn sm primary" data-act="pack-add">+ Tambah paket</button></h2>${note}${tabs}${rows}</div>`;
+}
+
+let pkTimer = null;
+function searchPacks() {
+  clearTimeout(pkTimer);
+  pkTimer = setTimeout(async () => {
+    const cur = active();
+    const kind = PACK_NAME[S.page];
+    if (!cur || cur.loader !== 'horizon' || !kind) return;
+    S.pk.loading = true; renderView();
+    try { S.pk.results = await api('registry.search', { id: cur.id, kind, query: S.pk.q }); } catch (e) { S.pk.results = []; fail(e); }
+    S.pk.loading = false;
+    if (PACK_NAME[S.page] === kind && S.pk.tab === 'browse') { renderView(); const q = $('#pk-q'); if (q) { q.focus(); q.setSelectionRange(q.value.length, q.value.length); } }
+  }, 300);
 }
 
 async function loadPacks() {
@@ -433,6 +457,12 @@ const actions = {
   },
   'ver-use': async (d) => { S.form.mc = d.v; S.form.name = 'Minecraft ' + d.v; S.form.loader = 'vanilla'; S.form.loaderVersion = ''; await actions.goto({ page: 'create' }); },
   vtype: (d) => { S.vtype = d.v; renderView(); },
+  pktab: (d) => { S.pk.tab = d.v; if (d.v === 'browse') searchPacks(); renderView(); },
+  'pk-install': async (d, el) => {
+    el.disabled = true; el.textContent = 'Memasang…';
+    try { const r = await api('registry.install', { id: active().id, kind: PACK_NAME[S.page], projectId: d.pid }); toast(`Terpasang: ${r.name}`); loadPacks(); } catch (e) { fail(e); }
+    el.disabled = false; el.textContent = 'Pasang';
+  },
   'pack-add': async () => { const n = await api('packs.add', { id: active().id, kind: PACK_NAME[S.page] }); if (n) toast(`${n} paket ditambahkan.`); loadPacks(); },
   'pack-folder': () => api('packs.openFolder', { id: active().id, kind: PACK_NAME[S.page] }),
   'pack-del': async (d) => { if (await confirmBox('Hapus paket?', d.name, 'Hapus')) { await api('packs.remove', { id: active().id, kind: PACK_NAME[S.page], name: d.name }); loadPacks(); } },
@@ -457,7 +487,7 @@ const actions = {
     $('#view').scrollTop = 0;
     render();
     if (d.page === 'mods') loadMods();
-    if (PACK_NAME[d.page]) { S.packs = []; loadPacks(); }
+    if (PACK_NAME[d.page]) { S.packs = []; S.pk = { tab: 'installed', q: '', results: [], loading: false }; loadPacks(); }
   },
   pick: async (d) => { S.settings = await api('settings.set', { activeInstance: d.id }); S.mods = { ...S.mods, list: [], results: [] }; render(); },
   play: (d) => startPlay(d.id),
@@ -575,6 +605,7 @@ document.addEventListener('error', (e) => { if (e.target.tagName === 'IMG' && e.
 $('#q').addEventListener('input', (e) => { S.q = e.target.value; if (['home', 'inst', 'versi'].includes(S.page)) renderView(); });
 
 document.addEventListener('input', (e) => {
+  if (e.target.id === 'pk-q') { S.pk.q = e.target.value; searchPacks(); }
   if (e.target.id === 'm-q') { S.mods.q = e.target.value; searchMods(); }
 });
 

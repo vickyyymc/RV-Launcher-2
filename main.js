@@ -129,9 +129,21 @@ const handlers = {
   },
   'mods.openFolder': ({ id }) => { const d = path.join(gameDirOf(id), 'mods'); fs.mkdirSync(d, { recursive: true }); return shell.openPath(d); },
 
+  'registry.search': async ({ id, kind, query }) => {
+    const inst = instances.get(id);
+    if (!inst || inst.loader !== 'horizon') throw new Error('Katalog Horizon hanya untuk instance Horizon.');
+    const R = require('./src/registry');
+    return R.search(await R.loadIndex(ctx), kind, { query: String(query || '').slice(0, 80), mc: inst.mc });
+  },
+  'registry.install': async ({ id, kind, projectId, allowOtherGame }) => {
+    const inst = instances.get(id);
+    if (!inst || inst.loader !== 'horizon') throw new Error('Katalog Horizon hanya untuk instance Horizon.');
+    modAbort = new AbortController();
+    try { return await require('./src/registry').install(ctx, { gameDir: instances.gameDir(id), kind, projectId: String(projectId), mc: inst.mc, signal: modAbort.signal, allowOtherGame: Boolean(allowOtherGame) }); } finally { modAbort = null; }
+  },
   'packs.list': ({ id, kind }) => packs.list(gameDirOf(id), kind),
   'packs.add': async ({ id, kind }) => {
-    const r = await dialog.showOpenDialog(win, { title: 'Pilih berkas .zip', properties: ['openFile', 'multiSelections'], filters: [{ name: 'Paket (.zip)', extensions: ['zip'] }] });
+    const r = await dialog.showOpenDialog(win, { title: 'Pilih berkas paket', properties: ['openFile', 'multiSelections'], filters: [{ name: 'Paket (.zip, .hshader)', extensions: kind === 'shaderpacks' ? ['zip', 'hshader'] : ['zip'] }] });
     return r.canceled ? 0 : packs.add(gameDirOf(id), kind, r.filePaths);
   },
   'packs.remove': ({ id, kind, name }) => packs.remove(gameDirOf(id), kind, name),
