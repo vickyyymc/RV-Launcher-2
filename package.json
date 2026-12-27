@@ -51,7 +51,8 @@
     "nsis": {
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
-      "artifactName": "RVLauncher-${version}-Setup.exe"
+      "artifactName": "RVLauncher-${version}-Setup.exe",
+      "include": "build/installer.nsh"
     },
     "portable": {
       "artifactName": "RVLauncher-${version}-Portable.exe"
