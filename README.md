@@ -1,6 +1,7 @@
-# RV Launcher
+# RV Launcher 2
 
 Launcher Minecraft Java untuk **Windows**, versi PC dari keluarga RadeonLauncher. Tema gelap merah-oranye dengan sidebar kiri, daftar instance, bilah status, dan popup unduhan bergambar. Warna aksen sama dengan RadeonLauncher Android (kuning, oranye, merah).
+berbeda dengan Rv launcher 1, yang memiliki tema anime walaupun sama-sama memiliki mesin rust 
 
 > Proyek independen. Tidak berafiliasi dengan Mojang Studios maupun Microsoft. Minecraft adalah merek dagang Mojang AB / Microsoft Corporation. Game diunduh langsung dari server resmi Mojang.
 
