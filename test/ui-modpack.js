@@ -1,0 +1,30 @@
+/* Tangkapan layar modpack + panduan Azure. Jalankan: node test/ui-modpack.js <folder> */
+const { chromium } = require('playwright');
+const path = require('node:path');
+const fs = require('node:fs');
+const out = process.argv[2] || path.join(__dirname, 'shots');
+fs.mkdirSync(out, { recursive: true });
+(async () => {
+  const browser = await chromium.launch();
+  const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.addInitScript({ path: path.join(__dirname, 'mock-bridge.js') });
+  await page.goto('file://' + path.join(__dirname, '..', 'ui', 'index.html'));
+  await page.waitForSelector('.irow');
+  await page.click('.btn.primary[data-page="create"]'); await page.waitForTimeout(300);
+  await page.screenshot({ path: path.join(out, 'm0-baru.png') });
+  await page.click('[data-act="cm-tab"][data-v="berkas"]'); await page.waitForTimeout(200);
+  await page.click('[data-act="cm-file"]'); await page.waitForTimeout(300);
+  await page.screenshot({ path: path.join(out, 'm1-berkas.png') });
+  await page.click('[data-act="cm-tab"][data-v="modrinth"]'); await page.waitForTimeout(900);
+  await page.screenshot({ path: path.join(out, 'm2-modrinth.png') });
+  await page.click('[data-act="cm-pick"]'); await page.waitForTimeout(400);
+  await page.screenshot({ path: path.join(out, 'm3-versi.png') });
+  await page.click('[data-x="go"]'); await page.waitForTimeout(500);
+  await page.screenshot({ path: path.join(out, 'm4-selesai.png') });
+  await page.click('#nav [data-page="akun"]').catch(() => {});
+  await page.evaluate(() => document.querySelector('[data-act="acc-add"]') || null);
+  console.log(errors.length ? 'ERROR ' + errors.join('|') : 'tanpa error JS');
+  await browser.close();
+})();

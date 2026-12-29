@@ -12,7 +12,9 @@ const { listVersions } = require('./src/versions');
 const { listLoaderVersions } = require('./src/loaders');
 const mods = require('./src/mods');
 const packs = require('./src/packs');
+const modpacks = require('./src/modpacks');
 const { autoRamMB } = require('./src/util');
+const { DEFAULT_MS_CLIENT_ID } = require('./src/config');
 
 const root = path.join(app.getPath('appData'), 'RVLauncher');
 app.setPath('userData', path.join(root, 'electron'));
@@ -37,12 +39,16 @@ const crypt = {
   enc: (s) => (safeStorage.isEncryptionAvailable() ? 'e:' + safeStorage.encryptString(s).toString('base64') : 'p:' + Buffer.from(s).toString('base64')),
   dec: (s) => (s.startsWith('e:') ? safeStorage.decryptString(Buffer.from(s.slice(2), 'base64')) : Buffer.from(s.slice(2), 'base64').toString())
 };
+const msClientId = () => (settings.get().msClientId || DEFAULT_MS_CLIENT_ID || '').trim();
+ctx.msClientId = msClientId;
 const accounts = new Accounts(ctx, crypt);
 const game = new Game(ctx, instances, accounts);
 
 let win = null;
 let msAbort = null;
 let modAbort = null;
+let packAbort = null;
+let pendingPack = null; // jalur .mrpack pilihan pengguna: disimpan di sini, tidak pernah diterima dari UI
 const send = (d) => { if (win && !win.isDestroyed()) win.webContents.send('rv:event', d); };
 
 function gameDirOf(id) {
@@ -50,10 +56,41 @@ function gameDirOf(id) {
   return instances.gameDir(id);
 }
 
+async function runPackImport(getFile) {
+  if (game.busy || packAbort) throw new Error('Masih ada proses berjalan.');
+  packAbort = new AbortController();
+  const signal = packAbort.signal;
+  const onProgress = (p) => send({ type: 'progress', ...p });
+  let inst = null;
+  let temp = null;
+  try {
+    let f = await getFile(signal, onProgress);
+    if (f && typeof f === 'object') { temp = f.temp ? f.file : null; f = f.file; }
+    const r = await modpacks.importPack(ctx, instances, f, { signal, onProgress });
+    inst = r.inst;
+    settings.set({ activeInstance: inst.id });
+    packAbort = null;
+    try {
+      await game.install(inst.id, { onProgress });
+    } catch (e) {
+      if (e?.name === 'AbortError') throw e;
+      throw new Error(`Instance "${inst.name}" sudah dibuat dan mod terpasang, tetapi Minecraft gagal disiapkan: ${e.message}. Tekan Main untuk mengulang.`);
+    }
+    send({ type: 'progress', done: true });
+    return { id: inst.id, ...r.info };
+  } catch (e) {
+    send({ type: 'progress', done: true });
+    throw e;
+  } finally {
+    packAbort = null;
+    if (temp) { try { fs.rmSync(temp, { force: true }); } catch { /* abaikan */ } }
+  }
+}
+
 const handlers = {
   'app.info': () => ({
     version: app.getVersion(), dataDir: root, totalRamMB: Math.round(os.totalmem() / 1048576),
-    autoRamMB: autoRamMB(), freeRamMB: Math.round(os.freemem() / 1048576), cores: os.cpus().length
+    autoRamMB: autoRamMB(), msReady: Boolean(msClientId()), freeRamMB: Math.round(os.freemem() / 1048576), cores: os.cpus().length
   }),
   'settings.get': () => settings.get(),
   'settings.set': (p) => settings.set(p),
@@ -68,13 +105,33 @@ const handlers = {
   'instances.duplicate': ({ id }) => instances.duplicate(id),
   'instances.openFolder': ({ id }) => shell.openPath(gameDirOf(id)),
 
+  // Modpack: satu alur = buat instance + mod + overrides, lalu Minecraft dan loader (game.install).
+  'modpack.pick': async () => {
+    const r = await dialog.showOpenDialog(win, { title: 'Pilih modpack', properties: ['openFile'], filters: [{ name: 'Modpack Modrinth (.mrpack)', extensions: ['mrpack'] }] });
+    if (r.canceled) return null;
+    const info = modpacks.summary(modpacks.readMrpack(r.filePaths[0]));
+    pendingPack = r.filePaths[0];
+    return info;
+  },
+  'modpack.importPicked': async () => {
+    if (!pendingPack) throw new Error('Pilih berkas modpack dulu.');
+    const file = pendingPack; pendingPack = null;
+    return runPackImport(() => file);
+  },
+  'modpack.search': ({ query, offset }) => modpacks.searchPacks({ query: String(query || '').slice(0, 80), offset: Number(offset) || 0 }),
+  'modpack.versions': ({ projectId }) => modpacks.packVersions(String(projectId)),
+  'modpack.installOnline': ({ versionId }) => runPackImport(async (signal, onProgress) => {
+    onProgress({ stage: 'Mengunduh modpack', percent: 0, noPause: true });
+    return { file: await modpacks.downloadVersion(ctx, String(versionId), { signal }), temp: true };
+  }),
+
   'game.install': async ({ id }) => {
-    if (game.busy) throw new Error('Masih ada proses berjalan.');
+    if (game.busy || packAbort) throw new Error('Masih ada proses berjalan.');
     await game.install(id, { onProgress: (p) => send({ type: 'progress', ...p }) });
     send({ type: 'progress', done: true });
   },
   'game.play': async ({ id }) => {
-    if (game.busy) throw new Error('Masih ada proses berjalan.');
+    if (game.busy || packAbort) throw new Error('Masih ada proses berjalan.');
     try {
       await game.play(id, {
         onProgress: (p) => send({ type: 'progress', ...p }),
@@ -87,7 +144,7 @@ const handlers = {
       throw e;
     }
   },
-  'game.cancel': () => game.cancel(),
+  'game.cancel': () => { game.cancel(); packAbort?.abort(); },
   'game.pause': () => game.pause(),
   'game.resume': () => game.resume(),
   'game.log': () => game.logs,
@@ -100,13 +157,13 @@ const handlers = {
     msAbort = new AbortController();
     try {
       return await accounts.loginMicrosoft({
-        clientId: settings.get().msClientId, signal: msAbort.signal,
+        clientId: msClientId(), signal: msAbort.signal,
         onCode: (c) => send({ type: 'msCode', ...c })
       });
     } finally { msAbort = null; }
   },
   'accounts.msCancel': () => msAbort?.abort(),
-  'accounts.refresh': ({ id }) => accounts.refresh(id, settings.get().msClientId),
+  'accounts.refresh': ({ id }) => accounts.refresh(id, msClientId()),
 
   'mods.installed': ({ id }) => mods.listInstalled(gameDirOf(id)),
   'mods.search': ({ query, mc, loader, offset }) => mods.search({ query, mc, loader, offset }),

@@ -572,3 +572,115 @@ test('katalog Horizon: indeks diambil, disimpan, dan dipakai saat offline; skema
     await assert.rejects(R.loadIndex(ctx2), /Skema katalog|Tidak bisa/);
   } finally { net.restore(); }
 });
+
+/* ---------- modpack .mrpack ---------- */
+const MP = require('../src/modpacks');
+function mkMrpack(dir, { files = [], deps = { minecraft: '1.20.1', 'fabric-loader': '0.15.11' }, extra = [], name = 'Pack Uji' } = {}) {
+  const z = new AdmZip();
+  z.addFile('modrinth.index.json', Buffer.from(JSON.stringify({ formatVersion: 1, game: 'minecraft', versionId: '1.0', name, dependencies: deps, files })));
+  z.addFile('overrides/config/a.toml', Buffer.from('x=1'));
+  z.addFile('client-overrides/options.txt', Buffer.from('client'));
+  z.addFile('server-overrides/skip.txt', Buffer.from('no'));
+  for (const [n, b] of extra) z.addFile(n, Buffer.from(b));
+  const f = path.join(dir, 'p.mrpack');
+  z.writeZip(f);
+  return f;
+}
+
+test('modpack: satu alur membuat instance, loader, mod terverifikasi, dan overrides', async () => {
+  const ctx = mkCtx(); const I = new Instances(ctx);
+  const net = installFakeNet();
+  try {
+    const jar = net.put('https://cdn.modrinth.com/data/x/mod.jar', 'JARDATA');
+    const file = mkMrpack(ctx.dirs.root, { files: [{ path: 'mods/mod.jar', hashes: { sha1: sha1(jar), sha512: crypto.createHash('sha512').update(jar).digest('hex') }, downloads: ['https://cdn.modrinth.com/data/x/mod.jar'], fileSize: jar.length, env: { client: 'required' } },
+      { path: 'mods/serveronly.jar', hashes: { sha1: sha1(jar) }, downloads: ['https://cdn.modrinth.com/data/x/mod.jar'], env: { client: 'unsupported' } }] });
+    const steps = [];
+    const r = await MP.importPack(ctx, I, file, { onProgress: (p) => steps.push(p.stage) });
+    assert.equal(r.inst.mc, '1.20.1'); assert.equal(r.inst.loader, 'fabric'); assert.equal(r.inst.loaderVersion, '0.15.11');
+    assert.equal(r.inst.name, 'Pack Uji');
+    const g = I.gameDir(r.inst.id);
+    assert.equal(fs.readFileSync(path.join(g, 'mods/mod.jar'), 'utf8'), 'JARDATA');
+    assert.ok(!fs.existsSync(path.join(g, 'mods/serveronly.jar')));
+    assert.equal(fs.readFileSync(path.join(g, 'config/a.toml'), 'utf8'), 'x=1');
+    assert.equal(fs.readFileSync(path.join(g, 'options.txt'), 'utf8'), 'client');
+    assert.ok(!fs.existsSync(path.join(g, 'skip.txt')));
+    assert.ok(steps.some((s) => /Mengunduh mod 1\/1/.test(s)));
+  } finally { net.restore(); }
+});
+
+test('modpack: Forge memakai versi mc-forge, dan modpack Quilt/CurseForge ditolak jelas', () => {
+  const ctx = mkCtx();
+  const f = mkMrpack(ctx.dirs.root, { deps: { minecraft: '1.20.1', forge: '47.2.0' } });
+  const p = MP.readMrpack(f);
+  assert.equal(p.loader, 'forge'); assert.equal(p.loaderVersion, '1.20.1-47.2.0');
+  assert.throws(() => MP.readMrpack(mkMrpack(ctx.dirs.root, { deps: { minecraft: '1.20.1', 'quilt-loader': '0.2' } })), /Quilt/);
+  const cf = new AdmZip(); cf.addFile('manifest.json', Buffer.from('{}')); const cff = path.join(ctx.dirs.root, 'cf.zip'); cf.writeZip(cff);
+  assert.throws(() => MP.readMrpack(cff), /CurseForge/);
+});
+
+test('modpack: hash salah, host asing, jalur berbahaya ditolak dan instance dibuang', async () => {
+  const ctx = mkCtx(); const I = new Instances(ctx);
+  const net = installFakeNet();
+  try {
+    const jar = net.put('https://cdn.modrinth.com/data/x/mod.jar', 'JARDATA');
+    const bad = mkMrpack(ctx.dirs.root, { files: [{ path: 'mods/mod.jar', hashes: { sha1: 'a'.repeat(40) }, downloads: ['https://cdn.modrinth.com/data/x/mod.jar'], fileSize: 7 }] });
+    await assert.rejects(MP.importPack(ctx, I, bad), /Checksum/);
+    assert.equal(I.all().length, 0, 'instance setengah jadi harus dibuang');
+    const evil = mkMrpack(ctx.dirs.root, { files: [{ path: 'mods/m.jar', hashes: { sha1: sha1(jar) }, downloads: ['https://evil.example.com/m.jar'] }] });
+    assert.throws(() => MP.readMrpack(evil), /tidak diizinkan/);
+    const trav = mkMrpack(ctx.dirs.root, { files: [{ path: '../../evil.dll', hashes: { sha1: sha1(jar) }, downloads: ['https://cdn.modrinth.com/data/x/mod.jar'] }] });
+    await assert.rejects(MP.importPack(ctx, I, trav), /tidak aman|Jalur/);
+    const http = mkMrpack(ctx.dirs.root, { files: [{ path: 'mods/m.jar', hashes: { sha1: sha1(jar) }, downloads: ['http://cdn.modrinth.com/data/x/mod.jar'] }] });
+    assert.throws(() => MP.readMrpack(http), /tidak diizinkan/);
+    assert.equal(I.all().length, 0);
+  } finally { net.restore(); }
+});
+
+test('modpack: zip-slip pada overrides ditolak', async () => {
+  const ctx = mkCtx(); const I = new Instances(ctx);
+  const z = new AdmZip();
+  z.addFile('modrinth.index.json', Buffer.from(JSON.stringify({ formatVersion: 1, game: 'minecraft', name: 'x', dependencies: { minecraft: '1.21' }, files: [] })));
+  z.addFile('overrides/xx/evil.txt', Buffer.from('e'));
+  let buf = z.toBuffer();
+  const i = buf.indexOf(Buffer.from('overrides/xx/evil.txt'));
+  buf = Buffer.concat([buf]); let off = 0;
+  while ((off = buf.indexOf(Buffer.from('overrides/xx/evil.txt'), off)) >= 0) { buf.write('overrides/../evil.txt', off); off += 10; }
+  void i;
+  const f = path.join(ctx.dirs.root, 'slip.mrpack'); fs.writeFileSync(f, buf);
+  await assert.rejects(MP.importPack(ctx, I, f), /tidak aman|Jalur/);
+  assert.equal(I.all().length, 0);
+});
+
+test('modpack online: versi dan unduhan hanya dari cdn.modrinth.com dengan SHA-1', async () => {
+  const ctx = mkCtx();
+  const net = installFakeNet();
+  try {
+    const pack = net.put('https://cdn.modrinth.com/data/p/v.mrpack', 'PACKBYTES');
+    net.put('https://api.modrinth.com/v2/version/v1', { files: [{ primary: true, filename: 'a.mrpack', url: 'https://cdn.modrinth.com/data/p/v.mrpack', hashes: { sha1: sha1(pack) } }] });
+    const f = await MP.downloadVersion(ctx, 'v1');
+    assert.equal(fs.readFileSync(f, 'utf8'), 'PACKBYTES');
+    net.put('https://api.modrinth.com/v2/version/v2', { files: [{ primary: true, filename: 'a.mrpack', url: 'https://github.com/x/a.mrpack', hashes: { sha1: sha1(pack) } }] });
+    await assert.rejects(MP.downloadVersion(ctx, 'v2'), /tidak diizinkan/);
+    net.put('https://api.modrinth.com/v2/version/v3', { files: [{ primary: true, filename: 'a.jar', url: 'https://cdn.modrinth.com/data/p/v.mrpack', hashes: { sha1: sha1(pack) } }] });
+    await assert.rejects(MP.downloadVersion(ctx, 'v3'), /\.mrpack/);
+  } finally { net.restore(); }
+});
+
+test('login Microsoft: pesan jelas untuk App ID kosong/salah, ditolak Microsoft, dan ditolak Mojang', async () => {
+  const ctx = mkCtx();
+  const A = new Accounts(ctx, { enc: (s) => s, dec: (s) => s });
+  await assert.rejects(A.loginMicrosoft({ clientId: '', onCode() {} }), /belum disiapkan/);
+  await assert.rejects(A.loginMicrosoft({ clientId: 'bukan-uuid', onCode() {} }), /tidak valid/);
+  const real = global.fetch;
+  try {
+    global.fetch = async () => new Response(JSON.stringify({ error: 'unauthorized_client', error_description: 'AADSTS70002' }), { status: 400 });
+    await assert.rejects(A.loginMicrosoft({ clientId: '12345678-1234-1234-1234-123456789abc', onCode() {} }), /Allow public client flows/);
+    global.fetch = async (u) => {
+      u = String(u);
+      if (u.includes('user.auth.xboxlive')) return new Response(JSON.stringify({ Token: 't' }), { status: 200 });
+      if (u.includes('xsts')) return new Response(JSON.stringify({ Token: 'x', DisplayClaims: { xui: [{ uhs: 'u' }] } }), { status: 200 });
+      return new Response('{}', { status: 403 });
+    };
+    await assert.rejects(A.minecraftFromMs('tok'), /AppRegistration/);
+  } finally { global.fetch = real; }
+});

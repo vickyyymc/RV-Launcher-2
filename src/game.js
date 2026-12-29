@@ -62,7 +62,7 @@ class Game {
     let prep;
     let auth;
     try {
-      auth = await this.accounts.authFor(null, settings.msClientId, this.abort.signal);
+      auth = await this.accounts.authFor(null, (this.ctx.msClientId ? this.ctx.msClientId() : settings.msClientId), this.abort.signal);
       if (inst.loader === 'horizon') H.sessionJson(auth);   // gagal cepat bila bukan akun Microsoft
       prep = await prepare(this.ctx, inst, { signal: this.abort.signal, onProgress, gate: this.gate });
       this.syncInstance(inst, prep);

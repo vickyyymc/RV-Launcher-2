@@ -69,10 +69,18 @@ class Accounts {
 
   /** Login Microsoft lewat device code. onCode({userCode, url}) dipanggil agar UI menampilkan kodenya. */
   async loginMicrosoft({ clientId, onCode, signal }) {
-    if (!clientId) throw new Error('Login Microsoft butuh Azure App ID. Isi di Pengaturan > Umum.');
+    if (!clientId) throw new Error('Login Microsoft belum disiapkan. Buka Akun > Tambah akun > Masuk Microsoft untuk mengisi Azure App ID.');
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(clientId)) throw new Error('Azure App ID tidak valid. Formatnya xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx (salin dari "Application (client) ID").');
     const dc = await getJSON(`${MS}/devicecode`, {
       body: form({ client_id: clientId, scope: SCOPE }),
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, signal
+    }).catch((e) => {
+      if (e.status && e.status >= 400 && e.status < 500) {
+        const code = e.body?.error || '';
+        const desc = String(e.body?.error_description || '').split('\n')[0].slice(0, 160);
+        throw new Error(`Microsoft menolak App ID ini (${code || 'HTTP ' + e.status}). Pastikan jenis akun "Personal Microsoft accounts" dan "Allow public client flows" = Yes di portal Azure.${desc ? ' ' + desc : ''}`);
+      }
+      throw e;
     });
     onCode({ userCode: dc.user_code, url: dc.verification_uri });
     const until = Date.now() + dc.expires_in * 1000;
@@ -127,9 +135,15 @@ class Accounts {
       throw e;
     }
     const uhs = xsts.DisplayClaims.xui[0].uhs;
-    const mc = await postJSON('https://api.minecraftservices.com/authentication/login_with_xbox', {
-      identityToken: `XBL3.0 x=${uhs};${xsts.Token}`
-    }, signal);
+    let mc;
+    try {
+      mc = await postJSON('https://api.minecraftservices.com/authentication/login_with_xbox', {
+        identityToken: `XBL3.0 x=${uhs};${xsts.Token}`
+      }, signal);
+    } catch (e) {
+      if (e.status === 403 || e.status === 401) throw new Error('Mojang menolak aplikasi ini (HTTP ' + e.status + '). App ID harus disetujui dulu lewat formulir https://aka.ms/AppRegistration; persetujuan bisa butuh beberapa hari.');
+      throw e;
+    }
     let prof;
     try {
       prof = await getJSON('https://api.minecraftservices.com/minecraft/profile', { headers: { Authorization: 'Bearer ' + mc.access_token }, signal });

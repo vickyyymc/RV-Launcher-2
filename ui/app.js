@@ -41,6 +41,7 @@ const S = {
   versions: null, loaderList: [], loaderLoading: false,
   form: { name: '', mc: '', snap: false, loader: 'vanilla', loaderVersion: '', ram: 0 },
   pk: { tab: 'installed', q: '', results: [], loading: false },
+  cm: { tab: 'baru', q: '', results: [], loading: false, picked: null },
   mods: { tab: 'installed', list: [], results: [], q: '', loading: false },
   setTab: 'tampilan', q: '', vtype: 'release', packs: [], artUrl: '', dl: null, running: null, log: [], logAll: [], menuOpen: false, maximized: false
 };
@@ -231,12 +232,82 @@ function loaderOptions() {
 }
 function ramLabel() { return S.form.ram ? fmtGB(S.form.ram) + ' GB' : `Otomatis (${fmtGB(S.info.autoRamMB || 2048)} GB)`; }
 
+function createTabs() {
+  return `<div class="tabs" style="margin-bottom:16px">${[['baru', 'Baru (manual)'], ['berkas', 'Impor modpack'], ['modrinth', 'Modpack Modrinth']].map(([id, n]) => `<button class="${S.cm.tab === id ? 'on' : ''}" data-act="cm-tab" data-v="${id}">${n}</button>`).join('')}</div>`;
+}
+function packInfoHtml(i) {
+  return `<b>${esc(i.name)}</b><br><span class="muted">Minecraft ${esc(i.mc)} · ${esc(LOADER_NAMES[i.loader] || i.loader)}${i.loader !== 'vanilla' ? ' ' + esc(String(i.loaderVersion).replace(i.mc + '-', '')) : ''} · ${i.mods} mod</span>`;
+}
+function pagePackFile() {
+  const p = S.cm.picked;
+  return `<div class="glass" style="padding:18px;line-height:1.6;max-width:640px">
+    <p style="margin-bottom:12px">Pilih berkas modpack <b>.mrpack</b> (format Modrinth). RV Launcher otomatis membuat instance, mengunduh versi Minecraft dan loader yang dibutuhkan, memasang semua mod, lalu menyalin konfigurasinya, tanpa langkah tambahan.</p>
+    ${p ? `<div class="glass" style="padding:12px 14px;margin-bottom:14px">${packInfoHtml(p)}</div><button class="btn primary" data-act="cm-go">Pasang modpack ini</button> <button class="btn" data-act="cm-file">Pilih berkas lain</button>`
+      : '<button class="btn primary" data-act="cm-file">Pilih berkas .mrpack</button>'}
+    <p class="muted" style="margin-top:14px;font-size:12px">Modpack CurseForge (.zip) belum didukung karena CurseForge mewajibkan kunci API. Banyak modpack populer juga ada di tab Modpack Modrinth.</p></div>`;
+}
+function pagePackOnline() {
+  const c = S.cm;
+  return `<div class="toolbar"><input class="in-t" id="cm-q" placeholder="Cari modpack di Modrinth…" value="${esc(c.q)}"></div>` +
+    (c.loading ? '<p class="muted" style="padding:12px">Mencari…</p>' : '') +
+    c.results.map((x) => `<div class="mrow"><div class="ic">${x.icon ? `<img src="${esc(x.icon)}" alt="">` : esc((x.title || '?')[0])}</div><div class="nm"><b>${esc(x.title)}</b><span>${esc(x.description)}</span></div><div class="vv">${Intl.NumberFormat('id-ID', { notation: 'compact' }).format(x.downloads)} unduhan</div><button class="btn sm primary" data-act="cm-pick" data-pid="${esc(x.id)}" data-title="${esc(x.title)}">Pasang</button></div>`).join('');
+}
+let cmTimer = null;
+function searchPackOnline() {
+  clearTimeout(cmTimer);
+  cmTimer = setTimeout(async () => {
+    S.cm.loading = true; if (S.page === 'create' && S.cm.tab === 'modrinth') render();
+    try { S.cm.results = await api('modpack.search', { query: S.cm.q }); } catch (e) { fail(e); }
+    S.cm.loading = false;
+    if (S.page === 'create' && S.cm.tab === 'modrinth') { render(); const q = $('#cm-q'); if (q) { q.focus(); q.setSelectionRange(q.value.length, q.value.length); } }
+  }, 350);
+}
+function msSetupDialog() {
+  dialog(`<div class="dlg" style="width:min(640px,94vw)"><h3>Siapkan login Microsoft</h3>
+    <p class="muted" style="margin-bottom:10px">Microsoft mewajibkan setiap launcher punya "App ID" sendiri. Dibuat sekali, gratis (Anda mungkin diminta membuat akun Azure gratis).</p>
+    <ol style="line-height:1.7;padding-left:20px;margin-bottom:12px">
+      <li>Buka portal Azure &gt; Microsoft Entra ID &gt; App registrations &gt; <b>New registration</b>.</li>
+      <li>Nama bebas. Jenis akun: <b>Personal Microsoft accounts only</b>. Kolom Redirect URI dikosongkan.</li>
+      <li>Menu <b>Authentication</b> &gt; Advanced settings &gt; <b>Allow public client flows = Yes</b> &gt; Save.</li>
+      <li>Salin <b>Application (client) ID</b> dan tempel di bawah.</li>
+      <li>Ajukan persetujuan Mojang di formulir resmi (tanpa ini login berakhir error 403 walau ID benar).</li>
+    </ol>
+    <div class="end" style="justify-content:flex-start;gap:8px;margin:0 0 14px"><button class="btn sm" data-x="portal">Buka portal Azure</button><button class="btn sm" data-x="form">Buka formulir Mojang</button></div>
+    <div class="field"><span class="lbl">Application (client) ID</span><input class="in-t" id="ms-id" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" spellcheck="false"></div>
+    <div class="end"><button class="btn" data-x="no">Batal</button><button class="btn primary" data-x="save">Simpan dan masuk</button></div></div>`);
+  $('#overlay').onclick = async (e) => {
+    const x = e.target.closest('[data-x]'); if (!x) return;
+    const v = x.dataset.x;
+    if (v === 'portal') { api('open.external', { url: 'https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade' }); return; }
+    if (v === 'form') { api('open.external', { url: 'https://aka.ms/AppRegistration' }); return; }
+    if (v === 'no') { closeDialog(); $('#overlay').onclick = null; return; }
+    const id = $('#ms-id').value.trim();
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) { toast('App ID tidak valid. Salin persis dari "Application (client) ID".', true); return; }
+    S.settings = await api('settings.set', { msClientId: id });
+    closeDialog(); $('#overlay').onclick = null;
+    toast('App ID disimpan. Tekan "Masuk Microsoft" lagi.');
+    actions['acc-add']();
+  };
+}
+async function runPackFlow(label, fn) {
+  S.dl = { stage: 'Menyiapkan modpack…', percent: 0, name: label, mc: '', noPause: true }; renderDl();
+  try {
+    const r = await fn();
+    S.instances = await api('instances.list');
+    S.settings = await api('settings.get');
+    S.cm.picked = null; S.page = 'home';
+    toast(`Modpack siap: ${r.name} (Minecraft ${r.mc}, ${r.mods} mod).`);
+  } catch (e) { if (!e.aborted) fail(e); S.instances = await api('instances.list').catch(() => S.instances); }
+  S.dl = null; renderDl(); render();
+}
+
 function pageCreate() {
   const f = S.form;
   const maxRam = Math.max(2048, Math.min(16384, Math.floor((S.info.totalRamMB || 8192) / 512) * 512));
   const loaderVer = f.loader === 'vanilla' ? '-' : (f.loaderVersion || '-').replace(f.mc + '-', '');
   const ok = f.name.trim() && f.mc && (f.loader === 'vanilla' || f.loaderVersion);
-  return `<h2 class="pt">Buat instance</h2>
+  if (S.cm.tab !== 'baru') return `<h2 class="pt">Buat instance</h2>${createTabs()}${S.cm.tab === 'berkas' ? pagePackFile() : pagePackOnline()}`;
+  return `<h2 class="pt">Buat instance</h2>${createTabs()}
   <div class="cols"><div>
     <div class="field"><span class="lbl">Nama</span><input class="in-t" id="f-name" maxlength="40" value="${esc(f.name)}" placeholder="Survival baru"></div>
     <div class="field"><span class="lbl">Versi Minecraft</span>
@@ -258,6 +329,7 @@ function pageCreate() {
 
 function bindCreate() {
   const f = S.form;
+  if (!$('#f-name')) return;
   $('#f-name').oninput = (e) => { f.name = e.target.value; refreshCreateBtn(); };
   $('#f-mc').onchange = (e) => { f.mc = e.target.value; f.loaderVersion = ''; loadLoaders(); render(); };
   $('#f-snap').onchange = (e) => { f.snap = e.target.checked; render(); };
@@ -475,6 +547,7 @@ const actions = {
   'art-pick': async () => { S.settings = await api('art.pick'); await applyBg(); render(); },
   'art-clear': async () => { S.settings = await api('art.clear'); await applyBg(); render(); },
   goto: async (d) => {
+    if (d.page === 'create' && S.page !== 'create') S.cm.tab = 'baru';
     S.page = d.page;
     if (d.page === 'versi' && !S.versions) { try { S.versions = await api('versions.list'); } catch (e) { fail(e); } }
     if (d.page === 'create') {
@@ -528,6 +601,26 @@ const actions = {
         loadLoaders(); render();
       }).catch(() => {});
     } loadLoaders(); render(); },
+  'cm-tab': (d) => { S.cm.tab = d.v; render(); if (d.v === 'modrinth' && !S.cm.results.length) searchPackOnline(); },
+  'cm-file': async () => { const i = await api('modpack.pick'); if (i) { S.cm.picked = i; render(); } },
+  'cm-go': () => runPackFlow(S.cm.picked ? S.cm.picked.name : 'Modpack', () => api('modpack.importPicked')),
+  'cm-pick': async (d) => {
+    dialog(`<div class="dlg"><h3>${esc(d.title)}</h3><p>Memuat daftar versi…</p><div class="end"><button class="btn" data-x="no">Batal</button></div></div>`);
+    $('#overlay').onclick = (e) => { if (e.target.closest('[data-x="no"]')) { closeDialog(); $('#overlay').onclick = null; } };
+    let vs;
+    try { vs = await api('modpack.versions', { projectId: d.pid }); } catch (e) { closeDialog(); fail(e); return; }
+    if (!vs.length) { closeDialog(); toast('Modpack ini tidak punya versi untuk Fabric, Forge, atau NeoForge.', true); return; }
+    dialog(`<div class="dlg"><h3>${esc(d.title)}</h3><p style="margin-bottom:10px">Pilih versi. Minecraft, loader, dan semua mod dipasang otomatis.</p>
+      <select class="in-s" id="cm-ver">${vs.map((v) => `<option value="${esc(v.id)}">${esc(v.name)} · MC ${esc(v.mc)} · ${esc(v.loaders.join('/'))}${v.type !== 'release' ? ' (' + esc(v.type) + ')' : ''}</option>`).join('')}</select>
+      <div class="end"><button class="btn" data-x="no">Batal</button><button class="btn primary" data-x="go">Pasang</button></div></div>`);
+    $('#overlay').onclick = (e) => {
+      const x = e.target.closest('[data-x]'); if (!x) return;
+      if (x.dataset.x === 'no') { closeDialog(); $('#overlay').onclick = null; return; }
+      const vid = $('#cm-ver').value;
+      closeDialog(); $('#overlay').onclick = null;
+      runPackFlow(d.title, () => api('modpack.installOnline', { versionId: vid }));
+    };
+  },
   'f-create': async () => {
     const f = S.form;
     try {
@@ -562,7 +655,7 @@ const actions = {
     dialog(`<div class="dlg"><h3>Tambah akun</h3>
       <div class="field"><span class="lbl">Akun offline</span><input class="in-t" id="a-name" maxlength="16" placeholder="NamaPemain"></div>
       <div class="end" style="margin:0 0 20px"><button class="btn primary" data-x="off">Tambah offline</button></div>
-      <div class="lbl" style="margin-bottom:8px">Akun Microsoft</div><p>Untuk server online dan skin resmi. Butuh Azure App ID di Pengaturan &gt; Umum.</p>
+      <div class="lbl" style="margin-bottom:8px">Akun Microsoft</div><p>Untuk server online dan skin resmi. Pertama kali, Anda akan diminta Azure App ID (panduannya ada di layar berikutnya).</p>
       <div class="end"><button class="btn" data-x="no">Batal</button><button class="btn primary" data-x="ms">Masuk Microsoft</button></div></div>`);
     $('#overlay').onclick = async (e) => {
       const x = e.target.closest('[data-x]'); if (!x) return;
@@ -571,6 +664,7 @@ const actions = {
       try {
         if (v === 'off') { await api('accounts.addOffline', { name: $('#a-name').value }); closeDialog(); $('#overlay').onclick = null; }
         if (v === 'ms') {
+          if (!S.settings.msClientId && !S.info.msReady) { msSetupDialog(); return; }
           dialog('<div class="dlg"><h3>Login Microsoft</h3><p>Menghubungi Microsoft…</p><div class="end"><button class="btn" data-x="stop">Batal</button></div></div>');
           $('#overlay').onclick = (ev) => { if (ev.target.closest('[data-x]')) { api('accounts.msCancel'); closeDialog(); $('#overlay').onclick = null; } };
           await api('accounts.msLogin'); closeDialog(); $('#overlay').onclick = null;
@@ -607,6 +701,7 @@ $('#q').addEventListener('input', (e) => { S.q = e.target.value; if (['home', 'i
 document.addEventListener('input', (e) => {
   if (e.target.id === 'pk-q') { S.pk.q = e.target.value; searchPacks(); }
   if (e.target.id === 'm-q') { S.mods.q = e.target.value; searchMods(); }
+  if (e.target.id === 'cm-q') { S.cm.q = e.target.value; searchPackOnline(); }
 });
 
 bridge.on((ev) => {
